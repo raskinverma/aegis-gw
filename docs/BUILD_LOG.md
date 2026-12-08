@@ -14,6 +14,8 @@ A running day-by-day engineering log covering what was built, how each component
 * **Run one-off SQL query:** `docker exec -it aegis-postgres psql -U aegis -d aegis -c "<SQL>"`
 * **Open Redis CLI (`redis-cli`):** `docker exec -it aegis-redis redis-cli`
 * **Activate Python virtual environment:** `source venv/bin/activate`
+* **Run FastAPI dev server:** `uvicorn gateway.main:app --reload --port 8000`
+* **Check gateway readiness:** `curl -i http://localhost:8000/health`
 
 ---
 
@@ -54,3 +56,17 @@ A running day-by-day engineering log covering what was built, how each component
 * **Exact Decimal Money (`NUMERIC(10, 6)`):** Prevents binary floating-point rounding errors when summing micro-cent LLM token costs.
 * **`ON DELETE SET NULL`:** Deleting an API key preserves historical cost and latency rows in `request_logs` instead of cascading deletions.
 * **Parameterized Queries (`$1, $2, $3`):** Separates SQL code from user-supplied values in `asyncpg` to eliminate SQL injection vulnerabilities.
+
+---
+
+## Day 3 — FastAPI Lifespan, Connection Pools & Readiness Healthcheck
+
+### What We Built
+1. **Dependencies (`gateway/requirements.txt`):** Installed `fastapi[standard]`, `uvicorn`, `httpx`, `pydantic-settings`, and `redis` inside `venv`.
+2. **Typed Configuration (`gateway/config.py`):** Used `pydantic_settings.BaseSettings` with `SettingsConfigDict(env_file=".env", extra="ignore")` to validate environment variables at boot and assemble `postgresql://{user}:{password}@{host}:{port}/{db}`.
+3. **Async Connection Pools (`gateway/db/connection.py`):**
+   * `create_db_pool()` initializes `asyncpg.create_pool(min_size=2, max_size=10, command_timeout=10.0)`.
+   * `create_redis_client()` initializes `redis.asyncio.from_url(..., decode_responses=True)` and verifies connectivity with `await client.ping()`.
+4. **FastAPI Lifespan & `GET /health` (`gateway/main.py`):**
+   * `@asynccontextmanager async def lifespan(app)` opens `app.state.db_pool` and `app.state.redis` before `yield`, and cleanly closes both on shutdown.
+   * `GET /health` actively executes `SELECT 1` on Postgres and `PING` on Redis, returning `200 OK` (`{"status":"healthy","postgres":"ok","redis":"ok"}`) or `503 Service Unavailable` if either dependency fails.
