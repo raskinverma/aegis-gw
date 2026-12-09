@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     redis_url: str = "redis://localhost:6379/0"
+    ollama_base_url: str = "http://localhost:11434/v1"
+    default_local_model: str = "gemma4:e2b"
 
     @property
     def postgres_dsn(self) -> str:
