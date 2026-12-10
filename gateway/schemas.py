@@ -13,9 +13,9 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
 
 class UsageStats(BaseModel):
-    prompt_token: int = 0
-    completion_token: int = 0
-    total_token: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
 
 class ChoiceMessage(BaseModel):
     role: str = "assistant"
