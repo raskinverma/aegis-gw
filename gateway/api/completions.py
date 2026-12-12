@@ -1,9 +1,17 @@
+import logging
 import time
 import uuid
 from decimal import Decimal
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 
 from gateway.config import settings
 from gateway.core.auth import AuthenticatedKey, verify_api_key
@@ -11,13 +19,16 @@ from gateway.core.proxy import call_ollama
 from gateway.db.logs import insert_request_log
 from gateway.schemas import ChatCompletionRequest, ChatCompletionResponse
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1", tags=["Completions"])
+
 
 @router.post("/chat/completions", response_model=ChatCompletionResponse)
 async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     background_tasks: BackgroundTasks,
+    http_response: Response,
     api_key: AuthenticatedKey = Depends(verify_api_key),
 ):
     start_time = time.perf_counter()
@@ -36,7 +47,8 @@ async def chat_completions(
         )
     try:
         response = await call_ollama(request.app.state.http_client, body)
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
+        logger.exception("Upstream Ollama request failed (request_id=%s)", request_id)
         latency_ms = int((time.perf_counter() - start_time) * 1000)
         await insert_request_log(
             request.app.state.db_pool,
@@ -50,9 +62,10 @@ async def chat_completions(
         )
         raise HTTPException(
             status_code=502,
-            detail=f"Upstream Ollama error: {exc}",
-        )
-    
+            detail="Upstream model provider error",
+            headers={"X-Request-ID": str(request_id)},
+        ) from None
+
     latency_ms = int((time.perf_counter() - start_time) * 1000)
     background_tasks.add_task(
         insert_request_log,
@@ -70,4 +83,5 @@ async def chat_completions(
         latency_ms=latency_ms,
         status_code=200,
     )
+    http_response.headers["X-Request-ID"] = str(request_id)
     return response

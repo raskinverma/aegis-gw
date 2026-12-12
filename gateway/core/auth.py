@@ -1,9 +1,11 @@
 import hashlib
 from dataclasses import dataclass
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
 
 @dataclass(frozen=True)
 class AuthenticatedKey:
@@ -11,11 +13,12 @@ class AuthenticatedKey:
     owner_name: str
     rate_limit_rpm: str
 
+
 async def verify_api_key(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> AuthenticatedKey:
-    if(
+    if (
         credentials is None
         or credentials.scheme.lower() != "bearer"
         or not credentials.credentials
@@ -25,7 +28,7 @@ async def verify_api_key(
             detail="Missing or invalid Authorization header",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     key_hash = hashlib.sha256(credentials.credentials.encode("utf-8")).hexdigest()
 
     async with request.app.state.db_pool.acquire() as conn:
@@ -37,7 +40,7 @@ async def verify_api_key(
             """,
             key_hash,
         )
-    
+
     if row is None or not row["is_active"]:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

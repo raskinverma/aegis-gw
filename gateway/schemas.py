@@ -1,9 +1,12 @@
 from typing import Literal
+
 from pydantic import BaseModel, Field
+
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str = Field(..., min_length=1)
+
 
 class ChatCompletionRequest(BaseModel):
     model: str | None = None
@@ -12,19 +15,23 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int | None = Field(default=None, gt=0)
     stream: bool = False
 
+
 class UsageStats(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
 
+
 class ChoiceMessage(BaseModel):
     role: str = "assistant"
     content: str
+
 
 class ChatChoice(BaseModel):
     index: int = 0
     message: ChoiceMessage
     finish_reason: str | None = "stop"
+
 
 class ChatCompletionResponse(BaseModel):
     id: str
@@ -32,4 +39,4 @@ class ChatCompletionResponse(BaseModel):
     created: int
     model: str
     choices: list[ChatChoice]
-    usage:UsageStats
+    usage: UsageStats

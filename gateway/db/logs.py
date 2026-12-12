@@ -1,6 +1,11 @@
+import logging
 import uuid
 from decimal import Decimal
+
 import asyncpg
+
+logger = logging.getLogger(__name__)
+
 
 async def insert_request_log(
     db_pool: asyncpg.Pool,
@@ -51,5 +56,5 @@ async def insert_request_log(
                 latency_ms,
                 status_code,
             )
-    except Exception as exc:
-        print(f"[telemetry] Failed to insert request log: {exc}")
+    except Exception:
+        logger.exception("Failed to insert request log (request_id=%s)", request_id)

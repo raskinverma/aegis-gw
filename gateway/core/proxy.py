@@ -1,14 +1,17 @@
-import time 
+import time
 import uuid
+
 import httpx
+
 from gateway.config import settings
-from gateway.schemas import(
+from gateway.schemas import (
     ChatChoice,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChoiceMessage,
     UsageStats,
 )
+
 
 async def call_ollama(
     http_client: httpx.AsyncClient,
