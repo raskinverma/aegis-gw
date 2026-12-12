@@ -1,12 +1,17 @@
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from gateway.core.auth import AuthenticatedKey, verify_api_key
 from gateway.core.proxy import call_ollama
 from gateway.schemas import ChatCompletionRequest, ChatCompletionResponse
 
 router = APIRouter(prefix="/v1", tags=["Completions"])
 
 @router.post("/chat/completions", response_model=ChatCompletionResponse)
-async def chat_completions(body: ChatCompletionRequest, request: Request):
+async def chat_completions(
+    body: ChatCompletionRequest,
+    request: Request,
+    api_key: AuthenticatedKey = Depends(verify_api_key),
+):
     if body.stream:
         raise HTTPException(
             status_code=501,
