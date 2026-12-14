@@ -16,6 +16,7 @@ from fastapi import (
 from gateway.config import settings
 from gateway.core.auth import AuthenticatedKey, verify_api_key
 from gateway.core.proxy import call_ollama
+from gateway.core.rate_limiter import check_rate_limit
 from gateway.db.logs import insert_request_log
 from gateway.schemas import ChatCompletionRequest, ChatCompletionResponse
 
@@ -45,6 +46,44 @@ async def chat_completions(
             status_code=501,
             detail="Streaming is scheduled for Day 20",
         )
+
+    rate_limit = await check_rate_limit(
+        redis_client=request.app.state.redis,
+        api_key_id=api_key.id,
+        limit_rpm=api_key.rate_limit_rpm,
+    )
+
+    if not rate_limit.allowed:
+        logger.warning(
+            "Rate limit exceeded (api_key_id=%s, request_id=%s)",
+            api_key.id,
+            request_id,
+        )
+        latency_ms = int((time.perf_counter() - start_time) * 1000)
+        await insert_request_log(
+            request.app.state.db_pool,
+            api_key_id=api_key.id,
+            request_id=request_id,
+            prompt_preview=prompt_preview,
+            selected_model=target_model,
+            provider="rate_limiter",
+            latency_ms=latency_ms,
+            status_code=429,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded. Try again later.",
+            headers={
+                "X-RateLimit-Limit": str(rate_limit.limit),
+                "X-RateLimit-Remaining": "0",
+                "Retry-After": str(rate_limit.retry_after_seconds),
+                "X-Request-ID": str(request_id),
+            },
+        )
+
+    http_response.headers["X-RateLimit-Limit"] = str(rate_limit.limit)
+    http_response.headers["X-RateLimit-Remaining"] = str(rate_limit.remaining)
+
     try:
         response = await call_ollama(request.app.state.http_client, body)
     except httpx.HTTPError:

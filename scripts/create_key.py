@@ -3,8 +3,10 @@ import hashlib
 import os
 import secrets
 import sys
+
 import asyncpg
 from dotenv import load_dotenv
+
 
 def generate_api_key() -> tuple[str, str]:
     raw_key = f"sk-gw-{secrets.token_urlsafe(32)}"
@@ -20,7 +22,7 @@ async def main() -> None:
     dsn = f"postgresql://{user}:{password}@localhost:5432/{db}"
 
     owner_name = sys.argv[1] if len(sys.argv) > 1 else "local-dev"
-    rate_limit_rpm = 20
+    rate_limit_rpm = int(sys.argv[2]) if len(sys.argv) > 2 else 20
 
     raw_key, key_hash = generate_api_key()
 
