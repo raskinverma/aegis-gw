@@ -263,3 +263,30 @@ With default settings both test prompts missed.
 * Wrong hits are still possible above 0.95, so the feature stays off by default.
 * Test that `verify_api_key` rejects inactive keys.
 * Decide rate limiter behavior when Redis is down (fail open or closed).
+
+#### Day 13 - Backup
+
+#### Day 14 - Switch to Arch Linux
+
+#### Day 15 - Gemini provider via OpenAI-compatible endpoint
+**Git Commit:** `d52bcac`
+#### What we built
+1. **.env**: Added `GEMINI_API_KEY`, also added placeholders in **.env.example**
+2. **Settings**: added `gemini_api_key`, `gemini_base_url`, and `default_cloud_model` in config.py
+3. **gateway/core/proxy.py**: added call_gemini() 
+#### How it works
+* first we check if api key is empty, if so raise RuntimeError
+* then we set target_model which can either be the given model or the default
+* then created the request body(model, message, stream) and added maxtokens and temperature separately if they are not empty
+* then we created a request containing path, header(authorization with key), and then the request body, which all came back as response
+* then we raised for status to check for errors
+* then converted the response to json and saved as data
+* then returned the response via model_validate
+#### Why so
+* we did key check early cause even without it the post request will be with empty header(Bearer with no key), and from google's endpoint we'll get 400 Bad Request or 401 Unauthorized, in short we're failing fast with that check.
+* we got 503 while testing which mean that Google's endpoint is up and running and reachable, but temporarily overloaded and is unable to process the request.
+* timeout case - Google's server takes too long to reply. http_client.post() gives up waiting and immediately raises an httpx.TimeoutException, because post raise an exception, there is no response to check so raise_for_status() is skipped
+* Both a 503 (after raise_for_status()) and a timeout (from post) raise subclasses of httpx.HTTPError, so one except can catch both.
+#### missing
+* router to gemini
+* route doesn't catch RuntimeError yet (would be a 500)
