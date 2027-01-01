@@ -176,3 +176,90 @@ Client (curl / OpenAI SDK)
 3. **Non-Blocking Off-Path Work (`BackgroundTasks`):** Telemetry writes happen *after* the user receives their HTTP response, keeping database disk I/O off the critical latency path.
 4. **Monotonic Clocks (`time.perf_counter()`):** Measuring durations with `perf_counter()` instead of wall-clock `time.time()` prevents NTP clock adjustments from corrupting latency metrics.
 5. **Defense in Depth on Errors:** Logging full stack traces server-side (`logger.exception`) while returning static messages (`"Upstream model provider error"`) prevents leaking internal URLs and ports to callers.
+
+#### Day 8 — Sliding-Window Rate Limiter (Redis ZSET)
+**Git Commit:** `734c7ee` (`Part-8: sliding-window rate limiter on Redis ZSET`)
+##### What We Built
+1. **Limiter (`gateway/core/rate_limiter.py`):** `check_rate_limit()` tracks each key's requests in a sorted set, `ratelimit:key:{api_key_id}`, and returns a `RateLimitResult` dataclass.
+2. **Terminal Tests:** Sequential requests, concurrent requests and window expiry all passed.
+##### Key Concepts & How It Works
+* **Sorted set as a timeline:** Each request is stored with its timestamp as the score, so old ones can be removed and the rest counted.
+* **Sliding vs. fixed window:** A fixed window allows a double burst around the reset. A sliding window always looks at the last 60 seconds.
+ 
+---
+ 
+#### Day 9 — Enforcing the Limit (HTTP 429)
+**Git Commit:** `d509280` (`Part-9: enforce rate limit in completions`)
+##### What We Built
+1. **Endpoint Wiring (`gateway/api/completions.py`):** The limiter runs after the `501` streaming check. Blocked requests get `429` with `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After` and `X-Request-ID`.
+2. **Logging:** The `429` row (`provider = rate_limiter`) is awaited before raising.
+3. **Key Script (`scripts/create_key.py`):** Optional second argument sets the requests-per-minute limit.
+##### Key Concepts & How It Works
+* **Why await here:** Background tasks attached to the request do not run when the handler raises `HTTPException`.
+ 
+---
+ 
+#### Day 10 — Exact-Match Response Cache
+**Git Commit:** `78c274c` (`Part-10: Exact-match response cache in redis`)
+##### What We Built
+1. **Cache Module (`gateway/core/cache.py`):** SHA-256 key over model, temperature, max_tokens and messages, stored with `SETEX` for 1 hour.
+2. **Endpoint Wiring:** Lookup runs after the rate limit check, with an `X-Cache: HIT / MISS` header.
+##### Key Concepts & How It Works
+* **Best-effort cache:** Redis or parsing errors in the cache count as a miss.
+* **Empty answers are not cached.**
+* **Cache hits still count toward the rate limit.**
+##### Known Limitation
+* The exact cache key does not include `api_key_id`, so identical requests from different API keys share an answer.
+ 
+---
+ 
+#### Day 11 — Local Embeddings
+**Git Commit:** `e953526` (`Part-11: embeddings module(MiniLM, cosine)`)
+##### What We Built
+1. **Embeddings Module (`gateway/core/embeddings.py`):** Lazy-loaded `all-MiniLM-L6-v2` (384 dimensions), `embed_text`, `cosine_similarity` and float32 byte helpers.
+2. **Dependencies:** CPU-only torch, numpy and sentence-transformers.
+##### Key Concepts & How It Works
+* **Embedding:** Text becomes a vector; similar text tends to get vectors pointing in similar directions.
+* **Cosine similarity:** Compares direction; closer to 1 means more alike.
+##### Findings
+| Pair | Score |
+|---|---|
+| Legitimate paraphrase | 0.949 |
+| Enable vs. disable dark mode | 0.927 |
+| "One sentence" vs. "one paragraph" | 0.957 |
+| Python vs. C++ word-order swap | 0.985 |
+ 
+* No threshold separates right matches from wrong ones in these examples.
+* Text beyond about 256 tokens is ignored.
+ 
+---
+ 
+#### Day 12 — Opt-In Semantic Cache
+**Git Commit:** `74bdf3b` (`Part-12: Opt-in Semantic cache with eligibility guard`)
+##### What We Built
+1. **Settings:** `semantic_cache_enabled=False`, `semantic_similarity_threshold=0.95`, `semantic_max_prompt_bytes=250`.
+2. **Eligibility Guard:** Exactly one non-system message, from the user, within the byte limit.
+3. **Scope Key:** Hash of API key ID, model, temperature, max_tokens and system prompt.
+4. **Storage:** Redis list per scope, newest 100 entries, Base64 vectors, per-entry timestamp.
+5. **Wiring:** Exact cache first, `Cache-Control: no-cache` bypass, `SEMANTIC-HIT` and `X-Cache-Score` headers, similarity logged.
+6. **Startup (`gateway/main.py`):** Model warm-up when enabled, plus `logging.basicConfig`.
+##### Key Concepts & How It Works
+* **`asyncio.to_thread`:** Keeps CPU-bound embedding off the event loop.
+* **Base64:** Lets vector bytes pass through a `decode_responses=True` client.
+* **Semantic hits are not copied into the exact cache.**
+##### Bug Found
+* `modek_validate` instead of `model_validate`. A broad `except` hid it and every lookup missed; logging the exception exposed it.
+##### Verification (threshold lowered to 0.94 for this test only)
+| Request | Result | Time |
+|---|---|---|
+| First ask | MISS | 4.07 s |
+| Exact repeat | HIT | 0.004 s |
+| Paraphrase (twice) | SEMANTIC-HIT, 0.9494 | about 0.02 s |
+| Paraphrase with no-cache | MISS | 6.99 s |
+| Unrelated question | MISS | 38.2 s |
+ 
+With default settings both test prompts missed.
+##### Known Limitations & Open Items
+* Wrong hits are still possible above 0.95, so the feature stays off by default.
+* Test that `verify_api_key` rejects inactive keys.
+* Decide rate limiter behavior when Redis is down (fail open or closed).
