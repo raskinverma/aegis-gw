@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -5,6 +6,8 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 
 from gateway.api.completions import router as completions_router
+from gateway.config import settings
+from gateway.core.embeddings import _get_model
 from gateway.db.connection import create_db_pool, create_redis_client
 
 logging.basicConfig(
@@ -20,6 +23,9 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = await create_db_pool()
     app.state.redis = await create_redis_client()
     app.state.http_client = httpx.AsyncClient(timeout=60.0)
+    if settings.semantic_cache_enabled:
+        await asyncio.to_thread(_get_model)
+        logger.info("Semantic cache model loaded")
 
     yield
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 import uuid
@@ -17,9 +18,14 @@ from gateway.config import settings
 from gateway.core.auth import AuthenticatedKey, verify_api_key
 from gateway.core.cache import (
     build_exact_cache_key,
+    build_semantic_scope_key,
     get_exact_cached_response,
+    get_semantic_cached_response,
+    get_semantic_text,
     set_exact_cached_response,
+    set_semantic_cached_response,
 )
+from gateway.core.embeddings import embed_text
 from gateway.core.proxy import call_ollama
 from gateway.core.rate_limiter import check_rate_limit
 from gateway.db.logs import insert_request_log
@@ -90,9 +96,14 @@ async def chat_completions(
     http_response.headers["X-RateLimit-Remaining"] = str(rate_limit.remaining)
 
     cache_key = build_exact_cache_key(body, target_model)
-    cached_response = await get_exact_cached_response(
-        request.app.state.redis, cache_key
-    )
+    bypass_cache = "no-cache" in request.headers.get("cache-control", "").lower()
+
+    cached_response = None
+    if not bypass_cache:
+        cached_response = await get_exact_cached_response(
+            request.app.state.redis, cache_key
+        )
+
     if cached_response is not None:
         latency_ms = int((time.perf_counter() - start_time) * 1000)
         background_tasks.add_task(
@@ -114,6 +125,55 @@ async def chat_completions(
         http_response.headers["X-Request-ID"] = str(request_id)
         http_response.headers["X-Cache"] = "HIT"
         return cached_response
+
+    scope_key = None
+    query_vec = None
+    semantic_text = None
+    if settings.semantic_cache_enabled:
+        semantic_text = get_semantic_text(body, settings.semantic_max_prompt_bytes)
+
+    if semantic_text is not None:
+        try:
+            query_vec = await asyncio.to_thread(embed_text, semantic_text)
+            scope_key = build_semantic_scope_key(body, target_model, api_key.id)
+        except Exception:
+            logger.warning(
+                "Embedding failed (request_id=%s)", request_id, exc_info=True
+            )
+
+    if query_vec is not None and not bypass_cache:
+        match = await get_semantic_cached_response(
+            request.app.state.redis,
+            scope_key,
+            query_vec,
+            settings.semantic_similarity_threshold,
+        )
+        if match is not None:
+            semantic_response, score = match
+            logger.info(
+                "Semantic cache hit (request_if=%s, similarity=%.4f)", request_id, score
+            )
+            latency_ms = int((time.perf_counter() - start_time) * 1000)
+            background_tasks.add_task(
+                insert_request_log,
+                request.app.state.db_pool,
+                api_key_id=api_key.id,
+                request_id=request_id,
+                prompt_preview=prompt_preview,
+                selected_model=semantic_response.model,
+                provider="semantic_cache",
+                cache_hit=True,
+                fallback_triggered=False,
+                prompt_tokens=semantic_response.usage.prompt_tokens,
+                completion_tokens=semantic_response.usage.completion_tokens,
+                estimated_cost_usd=Decimal("0.000000"),
+                latency_ms=latency_ms,
+                status_code=200,
+            )
+            http_response.headers["X-Request-ID"] = str(request_id)
+            http_response.headers["X-Cache"] = "SEMANTIC-HIT"
+            http_response.headers["X-Cache-Score"] = f"{score:.4f}"
+            return semantic_response
 
     try:
         response = await call_ollama(request.app.state.http_client, body)
@@ -138,6 +198,10 @@ async def chat_completions(
 
     if response.choices and response.choices[0].message.content:
         await set_exact_cached_response(request.app.state.redis, cache_key, response)
+        if query_vec is not None:
+            await set_semantic_cached_response(
+                request.app.state.redis, scope_key, query_vec, response
+            )
     http_response.headers["X-Cache"] = "MISS"
 
     latency_ms = int((time.perf_counter() - start_time) * 1000)

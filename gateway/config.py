@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     ollama_base_url: str = "http://localhost:11434/v1"
     default_local_model: str = "gemma4:e2b"
+    semantic_cache_enabled: bool = False
+    semantic_similarity_threshold: float = 0.95
+    semantic_max_prompt_bytes: int = 250
 
     @property
     def postgres_dsn(self) -> str:
