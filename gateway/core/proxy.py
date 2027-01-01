@@ -59,3 +59,39 @@ async def call_ollama(
             total_tokens=usage.get("total_tokens", 0),
         ),
     )
+
+
+async def call_gemini(
+    http_client: httpx.AsyncClient,
+    payload: ChatCompletionRequest,
+    model: str | None = None,
+) -> ChatCompletionResponse:
+
+    if not settings.gemini_api_key:
+        raise RuntimeError("gemini API key not configured")
+
+    target_model = model or settings.default_cloud_model
+
+    request_body = {
+        "model": target_model,
+        "messages": [m.model_dump() for m in payload.messages],
+        "stream": False,
+    }
+
+    if payload.max_tokens is not None:
+        request_body["max_tokens"] = payload.max_tokens
+
+    if payload.temperature is not None:
+        request_body["temperature"] = payload.temperature
+
+    resp = await http_client.post(
+        f"{settings.gemini_base_url}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {settings.gemini_api_key}",
+        },
+        json=request_body,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+
+    return ChatCompletionResponse.model_validate(data)

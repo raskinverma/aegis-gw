@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     semantic_cache_enabled: bool = False
     semantic_similarity_threshold: float = 0.95
     semantic_max_prompt_bytes: int = 250
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    default_cloud_model: str = "gemini-3.5-flash-lite"
 
     @property
     def postgres_dsn(self) -> str:
