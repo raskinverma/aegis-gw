@@ -290,3 +290,29 @@ With default settings both test prompts missed.
 #### missing
 * router to gemini
 * route doesn't catch RuntimeError yet (would be a 500)
+
+#### Day 16 - heuristic router and cost estimator
+**Git commit:** `20bdedc`
+#### WHat we built
+1. **dataclass**: Created a RoutingDecision dataclass containing provider, model, reason
+2. **Keywords & Threshold**: Added a list of complexity keywords and a long prompt threshold
+3. **Router**: Created a router that routes requests to either the local model or the cloud model based on the keywords and threshold
+4. **Cost Estimator**: Created a cost estimator that estimates the cost of the request
+#### How it works
+* first in route_request, we check if payload has a model provided, if it is there, then we check if is gemini one using startswtih, and if so we return the dataclass with provider gemini
+* if a model is given but doesn't start with gemini, it goes to ollama, and if no model is given, length and keyword become the decider
+* then we check via the message length and keywords, we join on " ", and then lower it
+* we check if length >= threshold and if so it goes to gemini
+* we check if any keyword is present, if so it goes to gemini
+* otherwise stays in ollama
+* then we have a dictionary, containing intpu_cost and output_cost based on model
+* then for cost estimation we calculate the cost of the request based on the model and the number of tokens
+* cost is calculated by : (prompt_tokens * input_rate + completion_tokens * output_rate) / Decimal("1_000_000")
+* and finally then return as 6 place quantized
+#### Why so?
+* we used decimal instead of float, because float stores in base-2 while costs are in base-10 so for exact calculations we use decimal, in short protecting from binary rounding errors
+* explicit model beats automatic as client intent always overrides the automatic guess
+#### limitation
+* nothing calles the router yet
+* keyword routing is a guess work and can misroute
+* Prices are hardcoded, and an unlisted model is costed as zero, so spend can be under-reported without any warning.
