@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import random
 import time
 import uuid
 
@@ -10,6 +13,22 @@ from gateway.schemas import (
     ChatCompletionResponse,
     ChoiceMessage,
     UsageStats,
+)
+
+logger = logging.getLogger(__name__)
+
+CLOUD_TIMEOUT = httpx.Timeout(
+    connect=5.0,
+    read=30.0,
+    write=5.0,
+    pool=5.0,
+)
+
+LOCAL_TIMEOUT = httpx.Timeout(
+    connect=5.0,
+    read=60.0,
+    write=5.0,
+    pool=5.0,
 )
 
 
@@ -31,6 +50,7 @@ async def call_ollama(
     resp = await http_client.post(
         f"{settings.ollama_base_url}/chat/completions",
         json=request_body,
+        timeout=LOCAL_TIMEOUT,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -84,14 +104,70 @@ async def call_gemini(
     if payload.temperature is not None:
         request_body["temperature"] = payload.temperature
 
-    resp = await http_client.post(
+    resp = await _post_with_retry(
+        http_client,
         f"{settings.gemini_base_url}/chat/completions",
+        json_body=request_body,
         headers={
             "Authorization": f"Bearer {settings.gemini_api_key}",
         },
-        json=request_body,
+        timeout=CLOUD_TIMEOUT,
     )
-    resp.raise_for_status()
     data = resp.json()
 
     return ChatCompletionResponse.model_validate(data)
+
+
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+async def _post_with_retry(
+    http_client: httpx.AsyncClient,
+    url: str,
+    json_body: dict,
+    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+    max_retries: int = 2,
+    base_delay: float = 0.5,
+) -> httpx.Response:
+    for attempt in range(max_retries + 1):
+        try:
+            response = await http_client.post(
+                url,
+                json=json_body,
+                headers=headers,
+                timeout=timeout,
+            )
+
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                logger.warning(
+                    "Temporary HTTP %s from %s (attempt %d/%d)",
+                    response.status_code,
+                    url,
+                    attempt + 1,
+                    max_retries + 1,
+                )
+            else:
+                response.raise_for_status()
+                return response
+
+        except (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.RemoteProtocolError,
+        ) as exc:
+            if attempt >= max_retries:
+                raise
+            logger.warning(
+                "Connection error calling %s (attempt %d/%d): %s",
+                url,
+                attempt + 1,
+                max_retries + 1,
+                exc,
+            )
+
+        delay = base_delay * (2**attempt) + random.uniform(0, 0.2)
+        logger.warning("Retrying in %.2fs", delay)
+        await asyncio.sleep(delay)
+
+    raise RuntimeError("Exhausted all retries")
